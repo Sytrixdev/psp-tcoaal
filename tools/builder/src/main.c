@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "audio_qoa.h"
 #include "crypto.h"
 #include "detect.h"
 #include "font.h"
@@ -26,7 +27,7 @@ extern const size_t embedded_engine_size;
 extern const unsigned char embedded_psp_art[];
 extern const size_t embedded_psp_art_size;
 
-static const char* SUPPORTED[] = {"3.0.12", NULL};
+static const char* SUPPORTED[] = {"3.0.12", "3.0.13", NULL};
 static const int FONT_SIZES[] = {18, 20, 22, 24, 26, 28, 30, 32, 36, 40};
 static const char* SYSTEM_NAMES[] = {"Balloon", "IconSet", "Window", "msgimg_0", "msgimg_1", "msgimg_2", "VNButtons", "Shadow1", "Shadow2",
                                      "ButtonSet", "GameOver", "Loading", "Damage", "States", "Weapons1", "Weapons2", "Weapons3", NULL};
@@ -169,7 +170,7 @@ static char* credits_text(Game* g, const char* voices) {
     char* text = (char*)out.data;
     const char* head = "This game was created with RPG Maker MV";
     const char* tail = "(EULA).";
-    const char* repl = "The original game was created with RPG Maker MV by KADOKAWA CORPORATION.\nFor this PSP port, the engine was rewritten from scratch.";
+    const char* repl = "The original game was created with RPG Maker MV by KADOKAWA CORPORATION.\nFor this PSP port, the engine was rewritten from scratch.\nModified and improved by SytrixDev.";
     Buf res = {0};
     const char* s = text;
     for (;;) {
@@ -649,22 +650,53 @@ static int build_images(Game* g, Node* actors, Pack* pack, int jobs) {
     return n + 1;
 }
 
-static int build_audio(Game* g, Pack* pack) {
+typedef struct {
+    Game* game;
+    char* stored;
+    PackEntry* entry;
+} AudioJob;
+
+static void audio_job(void* ctx, int index) {
+    AudioJob* job = &((AudioJob*)ctx)[index];
+    Buf b = {0};
+    if (!game_read_stored(job->game, job->stored, &b)) {
+        job->entry->error = str_fmt("%s: unreadable", job->stored);
+        return;
+    }
+    if (!audio_ogg_to_qoa(b.data, b.len, &job->entry->data)) job->entry->error = str_fmt("%s: could not decode audio", job->stored);
+    buf_free(&b);
+}
+
+static int build_audio(Game* g, Pack* pack, int jobs) {
     const char* folders[] = {"audio/bgm", "audio/bgs", "audio/me", "audio/se", NULL};
-    int total = 0;
+    AudioJob* list = NULL;
+    int n = 0, cap = 0;
     for (int f = 0; folders[f]; f++) {
         int cnt;
         char** files = game_stored_files(g, folders[f], &cnt);
         for (int i = 0; i < cnt; i++) {
-            char* name = out_name(files[i], "ogg");
-            PackEntry* e = pack_add(pack, name);
-            free(name);
-            if (!game_read_stored(g, files[i], &e->data)) e->error = str_fmt("%s: unreadable", files[i]);
-            total++;
+            if (n == cap) {
+                cap = cap ? cap * 2 : 128;
+                list = xrealloc(list, sizeof(AudioJob) * (size_t)cap);
+            }
+            list[n].game = g;
+            list[n].stored = xstrdup(files[i]);
+            list[n].entry = NULL;
+            n++;
         }
         str_list_free(files, cnt);
     }
-    return total;
+    int base = pack->count;
+    for (int i = 0; i < n; i++) {
+        char* name = out_name(list[i].stored, "qoa");
+        pack_add(pack, name);
+        free(name);
+    }
+    for (int i = 0; i < n; i++) list[i].entry = &pack->items[base + i];
+    run_jobs(audio_job, list, n, jobs);
+    for (int i = 0; i < n; i++) free(list[i].stored);
+    free(list);
+    return n;
 }
 
 typedef struct {
@@ -1018,9 +1050,14 @@ static int build_voices(const char* dir, Pack* pack) {
         char* path = path_join(dir, names[i]);
         if (dir_exists(path)) count += build_voices(path, pack);
         else if (ends_with_ci(names[i], ".ogg")) {
-            char* name = str_fmt("vo/%s", names[i]);
+            char* stem = stem_of(names[i]);
+            char* name = str_fmt("vo/%s.qoa", stem);
+            free(stem);
             PackEntry* e = pack_add(pack, name);
-            if (!file_read(path, &e->data)) e->error = str_fmt("%s: unreadable", path);
+            Buf b = {0};
+            if (!file_read(path, &b)) e->error = str_fmt("%s: unreadable", path);
+            else if (!audio_ogg_to_qoa(b.data, b.len, &e->data)) e->error = str_fmt("%s: could not decode voice", path);
+            buf_free(&b);
             free(name);
             count++;
         }
@@ -1044,7 +1081,7 @@ static int build(Game* g, const char* out, const Options* o, char** target_out) 
     log_msg("images");
     log_msg("  %d images", build_images(g, node_get(db, "actors"), &pack, o->jobs));
     log_msg("audio");
-    log_msg("  %d files", build_audio(g, &pack));
+    log_msg("  %d files", build_audio(g, &pack, o->jobs));
     log_msg("fonts");
     build_fonts(g, lang, credits, &pack, o->jobs);
     if (voices) {
@@ -1111,7 +1148,7 @@ static int open_game(Game* g, const char* dir, int any_version) {
     log_msg("game: %s", g->root);
     log_msg("game version %s", g->version);
     if (!is_supported(g->version) && !any_version) {
-        char* m = str_fmt("This game version (%s) is not supported. The port needs version 3.0.12.", g->version);
+        char* m = str_fmt("This game version (%s) is not supported. The port needs version 3.0.12 or 3.0.13.", g->version);
         fprintf(stderr, "error: %s\n", m);
         if (ui_is_native()) ui_message(UI_TITLE, m, 1);
         free(m);

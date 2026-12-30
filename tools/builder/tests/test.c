@@ -187,14 +187,13 @@ static void test_texture(void) {
     Buf t = {0};
     CHECK(tex_encode(img, 70, 37, &t));
     CHECK(t.len > 44 && !memcmp(t.data, "TTEX", 4));
-    CHECK(t.data[5] == 0 && rd16(t.data + 8) == 70 && rd16(t.data + 10) == 37 && rd16(t.data + 16) == 1);
+    CHECK(t.data[5] == 0 && t.data[6] == 9 && rd16(t.data + 8) == 70 && rd16(t.data + 10) == 37 && rd16(t.data + 16) == 1);
     const uint8_t* e = t.data + 20;
     int stride = rd16(e + 8), rows = rd16(e + 10);
     uint32_t off = rd32(e + 12), csize = rd32(e + 16), rsize = rd32(e + 20);
     CHECK(stride % 16 == 0 && rows % 8 == 0);
     uint8_t* raw = xmalloc(rsize);
-    mz_ulong rl = rsize;
-    CHECK(mz_uncompress(raw, &rl, t.data + off, csize) == MZ_OK && rl == rsize);
+    CHECK(tex_lz4_decompress(t.data + off, csize, raw, rsize));
     int bw = stride * 4, ok = 1;
     for (int y = 0; y < 37 && ok; y++) {
         for (int x = 0; x < 70 * 4 && ok; x++) {

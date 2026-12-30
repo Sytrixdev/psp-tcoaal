@@ -23,7 +23,7 @@
 #define PHASES 3
 #define ATLAS_W 512
 
-static const double SCALE = 0.375;
+static const double SCALE = 0.75;
 static const double OUTLINE_LOGICAL = 4.0;
 static const int OUTLINE_ALPHA = 128;
 static const int EMBOLDEN = 1;

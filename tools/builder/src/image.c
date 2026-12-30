@@ -4,8 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../third_party/miniz.h"
-
 #define STBI_NO_STDIO
 #define STB_IMAGE_IMPLEMENTATION
 #include "../third_party/stb_image.h"
@@ -16,7 +14,7 @@
 
 #define TB_PI 3.14159265358979323846
 #define PRECISION_BITS (32 - 8 - 2)
-#define TEX_SCALE 0.375
+#define TEX_SCALE 0.75
 #define MAX_TEX 512
 
 Image* img_new(int w, int h) {
@@ -302,11 +300,125 @@ Image* img_resize(const Image* img, int w, int h, Filter filter) {
 
 static int py_round(double v) { return (int)rint(v); }
 
-static void scaled_size(int w, int h, int* ow, int* oh) {
-    *ow = py_round(w * TEX_SCALE);
-    *oh = py_round(h * TEX_SCALE);
+static double choose_scale(int w, int h) {
+    double s = TEX_SCALE;
+    int sw = py_round(w * s);
+    int sh = py_round(h * s);
+    if ((int64_t)w * h <= 1600000 && sh > 512 && sh <= 550) {
+        s = 512.0 / h;
+        sw = py_round(w * s);
+        sh = 512;
+    }
+    const double max_px = 650000.0;
+    if ((double)sw * sh > max_px) {
+        double cap = sqrt(max_px / ((double)w * h));
+        if (cap < 0.375) cap = 0.375;
+        if (cap < s) s = cap;
+    }
+    return s;
+}
+
+static void scaled_size(int w, int h, double s, int* ow, int* oh) {
+    *ow = py_round(w * s);
+    *oh = py_round(h * s);
     if (*ow < 1) *ow = 1;
     if (*oh < 1) *oh = 1;
+}
+
+static int lz4_compress_block(const uint8_t* src, int src_len, uint8_t* dst) {
+    int* ht = xmalloc(16384 * sizeof(int));
+    for (int i = 0; i < 16384; i++) ht[i] = -1;
+    int ip = 0, op = 0, anchor = 0;
+    int limit = src_len - 12;
+    while (ip < limit) {
+        uint32_t v;
+        memcpy(&v, src + ip, 4);
+        uint32_t h = (v * 2654435761u) >> 18;
+        int ref = ht[h];
+        ht[h] = ip;
+        if (ref >= 0 && ip - ref < 65535 && memcmp(src + ref, src + ip, 4) == 0) {
+            int lit = ip - anchor;
+            int mlen = 4;
+            while (ip + mlen < src_len - 5 && src[ref + mlen] == src[ip + mlen]) mlen++;
+            int tok_pos = op++;
+            uint8_t tok = (uint8_t)((lit >= 15 ? 15 : lit) << 4);
+            int ml = mlen - 4;
+            tok |= (uint8_t)(ml >= 15 ? 15 : ml);
+            dst[tok_pos] = tok;
+            if (lit >= 15) {
+                int l = lit - 15;
+                while (l >= 255) { dst[op++] = 255; l -= 255; }
+                dst[op++] = (uint8_t)l;
+            }
+            if (lit > 0) {
+                memcpy(dst + op, src + anchor, (size_t)lit);
+                op += lit;
+            }
+            int off = ip - ref;
+            dst[op++] = (uint8_t)(off & 255);
+            dst[op++] = (uint8_t)((off >> 8) & 255);
+            if (ml >= 15) {
+                int l = ml - 15;
+                while (l >= 255) { dst[op++] = 255; l -= 255; }
+                dst[op++] = (uint8_t)l;
+            }
+            ip += mlen;
+            anchor = ip;
+        } else {
+            ip++;
+        }
+    }
+    free(ht);
+    int lit = src_len - anchor;
+    dst[op++] = (uint8_t)((lit >= 15 ? 15 : lit) << 4);
+    if (lit >= 15) {
+        int l = lit - 15;
+        while (l >= 255) { dst[op++] = 255; l -= 255; }
+        dst[op++] = (uint8_t)l;
+    }
+    if (lit > 0) {
+        memcpy(dst + op, src + anchor, (size_t)lit);
+        op += lit;
+    }
+    return op;
+}
+
+int tex_lz4_decompress(const uint8_t* src, size_t src_len, uint8_t* dst, size_t dst_len) {
+    size_t ip = 0, op = 0;
+    while (ip < src_len) {
+        uint8_t tok = src[ip++];
+        size_t lit = tok >> 4;
+        if (lit == 15) {
+            while (ip < src_len) {
+                uint8_t b = src[ip++];
+                lit += b;
+                if (b != 255) break;
+            }
+        }
+        if (ip + lit > src_len || op + lit > dst_len) return 0;
+        if (lit > 0) {
+            memcpy(dst + op, src + ip, lit);
+            ip += lit;
+            op += lit;
+        }
+        if (ip >= src_len) break;
+        if (ip + 2 > src_len) return 0;
+        size_t off = (size_t)src[ip] | ((size_t)src[ip + 1] << 8);
+        ip += 2;
+        if (off == 0 || off > op) return 0;
+        size_t mlen = (size_t)(tok & 15) + 4;
+        if ((tok & 15) == 15) {
+            while (ip < src_len) {
+                uint8_t b = src[ip++];
+                mlen += b;
+                if (b != 255) break;
+            }
+        }
+        if (op + mlen > dst_len) return 0;
+        size_t match = op - off;
+        while (mlen--) dst[op++] = dst[match++];
+    }
+    return op == dst_len;
 }
 
 static int split_sizes(int n, int* out) {
@@ -360,17 +472,17 @@ int tex_encode(const Image* pm, int orig_w, int orig_h, Buf* out) {
                     memcpy(raw + off, s, 4);
                 }
             }
-            mz_ulong cap = mz_compressBound((mz_ulong)raw_len);
+            size_t cap = raw_len + raw_len / 255 + 32;
             Chunk* ch = &chunks[ci++];
             buf_reserve(&ch->comp, cap);
-            mz_ulong clen = cap;
-            if (mz_compress2(ch->comp.data, &clen, raw, (mz_ulong)raw_len, 6) != MZ_OK) {
+            int clen = lz4_compress_block(raw, (int)raw_len, ch->comp.data);
+            if (clen <= 0 || (size_t)clen > cap) {
                 free(raw);
                 for (int k = 0; k < ci; k++) buf_free(&chunks[k].comp);
                 free(chunks);
                 return 0;
             }
-            ch->comp.len = clen;
+            ch->comp.len = (size_t)clen;
             ch->x = x;
             ch->y = y;
             ch->pw = pw;
@@ -387,7 +499,7 @@ int tex_encode(const Image* pm, int orig_w, int orig_h, Buf* out) {
     buf_put(out, "TTEX", 4);
     buf_u8(out, 1);
     buf_u8(out, 0);
-    buf_u8(out, 1);
+    buf_u8(out, 9);
     buf_u8(out, 0);
     buf_u16(out, (uint16_t)pm->w);
     buf_u16(out, (uint16_t)pm->h);
@@ -417,11 +529,11 @@ int tex_encode(const Image* pm, int orig_w, int orig_h, Buf* out) {
     return 1;
 }
 
-static Image* resize_cells(const Image* img, int cols, int rows) {
+static Image* resize_cells(const Image* img, int cols, int rows, double s) {
     int w = img->w, h = img->h;
     double cw = (double)w / cols, chh = (double)h / rows;
     int out_w, out_h;
-    scaled_size(w, h, &out_w, &out_h);
+    scaled_size(w, h, s, &out_w, &out_h);
     Image* out = img_new(out_w, out_h);
     for (int r = 0; r < rows; r++) {
         for (int c = 0; c < cols; c++) {
@@ -443,11 +555,12 @@ static Image* resize_cells(const Image* img, int cols, int rows) {
 
 int tex_from_image(const Image* straight, int cells_x, int cells_y, Buf* out) {
     Image* res;
+    double s = choose_scale(straight->w, straight->h);
     if (cells_x > 0 && cells_y > 0) {
-        res = resize_cells(straight, cells_x, cells_y);
+        res = resize_cells(straight, cells_x, cells_y, s);
     } else {
         int sw, sh;
-        scaled_size(straight->w, straight->h, &sw, &sh);
+        scaled_size(straight->w, straight->h, s, &sw, &sh);
         Image* pm = img_clone(straight);
         img_premultiply(pm);
         if (pm->w != sw || pm->h != sh) {
