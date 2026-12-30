@@ -13,6 +13,10 @@
   color-scheme: dark;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -260,6 +264,15 @@ pre {
 
 .steps li {
   margin: 6px 0;
+}
+
+.actions-row {
+  justify-content: flex-start;
+  margin-top: 14px;
+}
+
+.saves-summary {
+  margin-top: 14px;
 }
 
 footer {

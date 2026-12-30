@@ -1,24 +1,33 @@
 # The Coffin of Andy and Leyley for PSP
 
-An unofficial PSP port of The Coffin of Andy and Leyley (version 3.0.12), with an engine written from scratch.
+An unofficial PSP port of The Coffin of Andy and Leyley (versions **3.0.12** and **3.0.13**), originally created by [kotwicha](https://github.com/meetox80/psp-tcoaal) with an engine written from scratch, and updated in this fork (`SytrixDev`).
 
 This repository contains **no game content**. You bring your own copy of the game, and the builder turns it into a
 single `EBOOT.PBP` for a PSP or PPSSPP. Every image, sound and line of dialogue comes from your copy. Please
 [buy the game on Steam](https://store.steampowered.com/app/2378900/); the port is useless without it.
 
+## Changes in this fork
+
+- **3.0.12 & 3.0.13 support** in both the native builder and the web builder.
+- **Options → Quality (`PSP Mode` / `PPSSPP Mode`):**
+  - `PSP Mode` *(default)*: native `480×270` (`0.375x`) textures matching the PSP screen with smoothed font rendering and minimal memory bandwidth.
+  - `PPSSPP Mode`: sharp `0.75x` HD artwork and fonts with bilinear filtering for phones and emulators.
+- **Options → `30 FPS Mode`:** optional vblank cap for lower power draw and less heat.
+- **QOA integer audio & LZ4 texture compression:** eliminates Vorbis/Tremor static and reduces CPU overhead (especially on iOS PPSSPP without JIT and real PSP hardware).
+- **Bidirectional save converter (`PC ↔ PSP`):** convert `.rpgsave` and `.sav` saves (including autosaves and `global`) via the browser page (`web/`) or `tools/convert_saves.py` (`--to-pc` for PSP → PC).
+
 ## How to get it
 
-**In the browser:** open [psp-tcoaal.ox80.cc](https://psp-tcoaal.ox80.cc), drop in your game folder (or a .zip of
-it), press Build, and download the result. Your game files never leave your computer.
+**In the browser:** build the `web/` page locally with `make web` (or `make web-serve`), drop in your game folder (or a `.zip` of
+it), press Build, and download `EBOOT.PBP`. You can also convert saves between PC and PSP directly on the same page. Your game files never leave your computer.
 
-**On the desktop:** download the builder for your system from Releases and double-click it. It finds the game in
-your Steam library (or asks for the folder) and asks where to save.
+**On the desktop:** run the native builder (`make run`), select your Steam folder and output directory.
 
 Either way you end up with `PSP/GAME/TCOAAL/EBOOT.PBP`. Copy the `PSP` folder to the root of your memory stick, or
 open the EBOOT in PPSSPP. Saves go into `PSP/GAME/TCOAAL/saves` and are kept when you update.
 
 You need a PSP-2000, PSP-3000 or PSP Go with custom firmware (the PSP-1000 lacks the extra memory), or PPSSPP, and
-about 170 MB free on the memory stick.
+about 530 MB free on the memory stick.
 
 ## Controls
 

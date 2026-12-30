@@ -2,15 +2,18 @@ import { unzipSync, zipSync } from "../vendor/fflate.js";
 import { Builder } from "./build.js";
 import { showCrackWarning } from "./crack-warning.js";
 import { filesFromDrop, filesFromInput, filesFromZip, isZip, missingGameParts, readGameVersion, sortFiles } from "./files.js";
+import { convertPcToPsp, convertPspToPc } from "./saves.js";
 import { clearGame, loadGame, saveGame } from "./storage.js";
 
-const SUPPORTED_VERSION = "3.0.12";
+const SUPPORTED_VERSIONS = ["3.0.12", "3.0.13"];
 
 const ui = Object.fromEntries(
   [
     "drop", "pick-folder", "pick-zip", "game-empty", "game-ready", "game-summary", "game-error", "replace-game", "remove-game",
     "import-status", "import-bar", "import-text", "voices-option", "voices", "build", "build-status", "build-bar", "build-text",
     "log-box", "log", "build-error", "step-done", "download-zip", "download-eboot",
+    "saves-drop", "pick-saves-folder", "pick-saves-files", "saves-summary", "saves-summary-text",
+    "convert-to-psp", "convert-to-pc", "saves-status", "saves-error",
   ].map((id) => [id.replace(/-(\w)/g, (_, c) => c.toUpperCase()), document.getElementById(id)]),
 );
 
@@ -19,6 +22,8 @@ const state = {
   eboot: null,
   building: false,
   voicesAvailable: false,
+  saves: { pc: [], psp: [] },
+  convertingSaves: false,
 };
 
 const builder = new Builder();
@@ -53,8 +58,80 @@ function renderGame() {
   ui.gameSummary.textContent = `Game ready: version ${game.version}, ${game.files.length} files${where}`;
   setError(
     ui.gameError,
-    game.version === SUPPORTED_VERSION ? "" : `This port is made for version ${SUPPORTED_VERSION} and your copy is ${game.version}, so the build will most likely refuse it.`,
+    SUPPORTED_VERSIONS.includes(game.version) ? "" : `This port is made for version ${SUPPORTED_VERSIONS.join(" / ")} and your copy is ${game.version}, so the build will most likely refuse it.`,
   );
+  renderSaves();
+}
+
+function renderSaves() {
+  const { pc, psp } = state.saves;
+  const hasSaves = pc.length > 0 || psp.length > 0;
+  ui.savesSummary.hidden = !hasSaves;
+  if (hasSaves) {
+    const parts = [];
+    if (pc.length) parts.push(`${pc.length} PC save file(s)`);
+    if (psp.length) parts.push(`${psp.length} PSP save file(s)`);
+    ui.savesSummaryText.textContent = `Ready: ${parts.join(", ")}${state.game ? "" : " (select game in step 1 to convert)"}`;
+  }
+  ui.convertToPsp.disabled = !state.game || pc.length === 0 || state.convertingSaves;
+  ui.convertToPc.disabled = !state.game || psp.length === 0 || state.convertingSaves;
+}
+
+async function importSaves(rawFiles) {
+  setError(ui.savesError, "");
+  ui.savesStatus.hidden = true;
+  try {
+    const expanded = [];
+    for (const file of rawFiles) {
+      if (isZip({ name: file.path })) {
+        const archive = unzipSync(new Uint8Array(await file.blob.arrayBuffer()));
+        for (const [p, bytes] of Object.entries(archive)) {
+          if (!p.endsWith("/")) expanded.push({ path: p, blob: new Blob([bytes]) });
+        }
+      } else {
+        expanded.push(file);
+      }
+    }
+    const pc = expanded.filter((f) => /^(file\d+|auto\d+|global)\.rpgsave$/i.test(f.path.split("/").pop()));
+    const psp = expanded.filter((f) => /^(file\d+|auto\d+|global)\.sav$/i.test(f.path.split("/").pop()));
+    if (pc.length === 0 && psp.length === 0) {
+      throw new Error("No .rpgsave or .sav save files found in the selection.");
+    }
+    state.saves = { pc, psp };
+    renderSaves();
+  } catch (error) {
+    setError(ui.savesError, error.message ?? String(error));
+  }
+}
+
+async function runSaveConversion(direction) {
+  if (!state.game || state.convertingSaves) return;
+  state.convertingSaves = true;
+  setError(ui.savesError, "");
+  ui.savesStatus.hidden = false;
+  ui.savesStatus.textContent = "Converting saves...";
+  renderSaves();
+  try {
+    if (direction === "toPsp") {
+      const res = await convertPcToPsp(state.game.files, state.saves.pc);
+      const tree = { PSP: { GAME: { TCOAAL: { saves: {} } } } };
+      for (const [name, bytes] of Object.entries(res.files)) tree.PSP.GAME.TCOAAL.saves[name] = bytes;
+      download(new Blob([zipSync(tree)], { type: "application/zip" }), "TCOAAL-PSP-saves.zip");
+      ui.savesStatus.textContent = `Converted ${res.slots} slot(s) and ${res.autosaves} autosave(s) to PSP format.`;
+    } else {
+      const res = await convertPspToPc(state.game.files, state.saves.psp);
+      const filesObj = {};
+      for (const [name, bytes] of Object.entries(res.files)) filesObj[name] = bytes;
+      download(new Blob([zipSync(filesObj)], { type: "application/zip" }), "TCOAAL-PC-saves.zip");
+      ui.savesStatus.textContent = `Converted ${res.slots} slot(s) and ${res.autosaves} autosave(s) to PC format.`;
+    }
+  } catch (error) {
+    ui.savesStatus.hidden = true;
+    setError(ui.savesError, `Save conversion failed: ${error.message ?? error}`);
+  } finally {
+    state.convertingSaves = false;
+    renderSaves();
+  }
 }
 
 async function importGame(readFiles) {
@@ -171,16 +248,20 @@ function downloadZip() {
   download(new Blob([zip], { type: "application/zip" }), "TCOAAL-PSP.zip");
 }
 
-function setUpDropZone() {
+function bindDropZone(element, onDropFiles) {
   const highlight = (on) => (event) => {
     event.preventDefault();
-    ui.drop.classList.toggle("over", on);
+    element.classList.toggle("over", on);
   };
-  ui.drop.addEventListener("dragenter", highlight(true));
-  ui.drop.addEventListener("dragover", highlight(true));
-  ui.drop.addEventListener("dragleave", highlight(false));
-  ui.drop.addEventListener("drop", (event) => {
-    highlight(false)(event);
+  element.addEventListener("dragenter", highlight(true));
+  element.addEventListener("dragover", highlight(true));
+  element.addEventListener("dragleave", highlight(false));
+  element.addEventListener("drop", onDropFiles(highlight(false)));
+}
+
+function setUpDropZone() {
+  bindDropZone(ui.drop, (unhighlight) => (event) => {
+    unhighlight(event);
     const items = [...event.dataTransfer.items];
     const single = event.dataTransfer.files.length === 1 ? event.dataTransfer.files[0] : null;
     if (single && isZip(single)) {
@@ -188,6 +269,13 @@ function setUpDropZone() {
     } else {
       importGame(() => filesFromDrop(items, (count) => showImportProgress(0, `Reading folder: ${count} files found`)));
     }
+  });
+
+  bindDropZone(ui.savesDrop, (unhighlight) => async (event) => {
+    unhighlight(event);
+    const items = [...event.dataTransfer.items];
+    const files = await filesFromDrop(items, () => {});
+    if (files.length > 0) importSaves(files);
   });
 }
 
@@ -204,6 +292,21 @@ function setUpControls() {
     if (zip) importGame(() => filesFromZip(zip, (fraction) => showImportProgress(fraction, `Unpacking ${zip.name}: ${Math.round(fraction * 100)}%`)));
   });
 
+  ui.pickSavesFolder.addEventListener("change", (event) => {
+    const files = filesFromInput(event.target.files);
+    event.target.value = "";
+    if (files.length > 0) importSaves(files);
+  });
+
+  ui.pickSavesFiles.addEventListener("change", (event) => {
+    const files = filesFromInput(event.target.files);
+    event.target.value = "";
+    if (files.length > 0) importSaves(files);
+  });
+
+  ui.convertToPsp.addEventListener("click", () => runSaveConversion("toPsp"));
+  ui.convertToPc.addEventListener("click", () => runSaveConversion("toPc"));
+
   ui.replaceGame.addEventListener("click", () => {
     ui.gameEmpty.hidden = false;
     ui.gameReady.hidden = true;
@@ -214,6 +317,7 @@ function setUpControls() {
     await clearGame();
     state.game = null;
     renderGame();
+    renderSaves();
   });
 
   ui.build.addEventListener("click", startBuild);

@@ -12,8 +12,8 @@
 <main>
   <header>
     <h1>The Coffin of Andy and Leyley for PSP</h1>
-    <p class="lead">Turn your copy of the game into a single <code>EBOOT.PBP</code> for a PSP or PPSSPP. Everything happens on this page: your game files never leave your computer.</p>
-    <p class="note">You need the game (version 3.0.12). It's on <a href="https://store.steampowered.com/app/2378900/" target="_blank" rel="noopener">Steam</a>. And a PSP-2000, 3000 or Go with custom firmware, or the PPSSPP emulator.</p>
+    <p class="lead">Turn your copy of the game into a single <code>EBOOT.PBP</code> for a PSP or PPSSPP. Everything happens on this page: your game and save files never leave your computer.</p>
+    <p class="note">SytrixDev fork &mdash; supports game versions <strong>3.0.12</strong> and <strong>3.0.13</strong>, with QOA audio, LZ4 textures, <code>30 FPS Mode</code>, and <code>Options &rarr; Quality</code> (<code>PSP Mode</code> 480&times;270 or <code>PPSSPP Mode</code> HD). Needs a PSP-2000/3000/Go with custom firmware (or PPSSPP) and ~530 MB free.</p>
   </header>
 
   <section class="card" id="step-game">
@@ -63,14 +63,34 @@
     </div>
     <ol class="steps">
       <li>Unzip it into the root of your memory stick, so you end up with <code>PSP/GAME/TCOAAL/EBOOT.PBP</code>.</li>
-      <li>On the PSP, open Game, then Memory Stick. In PPSSPP, open the EBOOT directly.</li>
+      <li>On real PSP, keep <code>Options &rarr; Quality</code> on <code>PSP Mode</code> (480&times;270, default). On iPhone/PC PPSSPP, switch it to <code>PPSSPP Mode</code> for sharp HD visuals.</li>
       <li>Saves go into <code>PSP/GAME/TCOAAL/saves</code> and are kept when you update.</li>
     </ol>
     <p class="hint">Controls: d-pad to move, cross to interact, circle to cancel, triangle for the menu, square to run, R to fast-forward dialogue.</p>
   </section>
 
+  <section class="card" id="step-saves">
+    <h2><span class="num">&harr;</span> Convert saves (PC &harr; PSP)</h2>
+    <p class="hint">Convert saves between PC (<code>.rpgsave</code>) and PSP/PPSSPP (<code>.sav</code>) right in your browser. Requires your game selected in step 1.</p>
+    <div id="saves-drop" class="drop" tabindex="0">
+      <p class="drop-title">Drop your save files, saves folder, or .zip here</p>
+      <p class="drop-sub">PC saves: <code>file*.rpgsave</code>, <code>auto*.rpgsave</code>, <code>global.rpgsave</code> &middot; PSP saves: <code>file*.sav</code>, <code>auto*.sav</code>, <code>global.sav</code>.</p>
+      <div class="row">
+        <label class="button primary">Choose saves folder<input id="pick-saves-folder" type="file" webkitdirectory directory multiple hidden></label>
+        <label class="button">Choose save files / .zip<input id="pick-saves-files" type="file" multiple accept=".rpgsave,.sav,.zip" hidden></label>
+      </div>
+    </div>
+    <p class="ok-line saves-summary" id="saves-summary" hidden><span class="dot"></span><span id="saves-summary-text"></span></p>
+    <div class="row actions-row">
+      <button id="convert-to-psp" class="button primary" disabled>Convert PC &rarr; PSP (.zip)</button>
+      <button id="convert-to-pc" class="button" disabled>Convert PSP &rarr; PC (.zip)</button>
+    </div>
+    <p class="hint" id="saves-status" hidden></p>
+    <p class="error" id="saves-error" hidden></p>
+  </section>
+
   <footer>
-    <p>An unofficial, non-commercial fan port with an engine written from scratch. The Coffin of Andy and Leyley is made by Nemlei and published by Kit9 Studio; this project is not affiliated with them. No game files are hosted here; the page only reads the copy you give it.</p>
+    <p>An unofficial, non-commercial fan port originally created by <strong>kotwicha</strong> (<a href="https://github.com/meetox80/psp-tcoaal" target="_blank" rel="noopener">meetox80/psp-tcoaal</a>). Modified and improved by <strong>SytrixDev</strong> (<a href="https://github.com/Sytrixdev/psp-tcoaal" target="_blank" rel="noopener">Sytrixdev/psp-tcoaal</a>). The Coffin of Andy and Leyley is made by Nemlei and published by Kit9 Studio; no game files are hosted here.</p>
   </footer>
 </main>
 

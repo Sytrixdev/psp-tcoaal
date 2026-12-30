@@ -1,11 +1,11 @@
 const PHASES = {
   database: { from: 0.03, to: 0.06, text: "Reading the game's data" },
   maps: { from: 0.06, to: 0.1, text: "Converting maps and events" },
-  images: { from: 0.1, to: 0.8, text: "Scaling the artwork for the PSP screen" },
-  audio: { from: 0.8, to: 0.84, text: "Copying music and sounds" },
-  fonts: { from: 0.84, to: 0.9, text: "Rendering the font" },
-  voices: { from: 0.9, to: 0.93, text: "Adding voice acting" },
-  eboot: { from: 0.93, to: 0.99, text: "Writing EBOOT.PBP" },
+  images: { from: 0.1, to: 0.72, text: "Scaling artwork & compressing textures (LZ4)" },
+  audio: { from: 0.72, to: 0.86, text: "Converting music and sounds (QOA)" },
+  fonts: { from: 0.86, to: 0.91, text: "Rendering HD fonts" },
+  voices: { from: 0.91, to: 0.94, text: "Adding voice acting" },
+  eboot: { from: 0.94, to: 0.99, text: "Writing EBOOT.PBP" },
 };
 
 export class Builder {
