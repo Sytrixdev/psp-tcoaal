@@ -20,8 +20,8 @@ struct OptionRow {
 
 const OptionRow ROWS[] = {
     {"UI Hints", "inputHint"},   {"Text Speed", "textSpeed"}, {"Auto Saves", "autoSaves"},  {"Run Always", "alwaysDash"},
-    {"Run Speed", "dashBonus"},  {"Volume BGM", "bgmVolume"}, {"Volume SFX", "seVolume"},  {"Dubbing", "dubbing"},
-    {"Volume Voice", "voiceVolume"},
+    {"Run Speed", "dashBonus"},  {"Quality", "quality"},      {"30 FPS Mode", "eco30fps"},   {"Volume BGM", "bgmVolume"},
+    {"Volume SFX", "seVolume"},  {"Dubbing", "dubbing"},      {"Volume Voice", "voiceVolume"},
 };
 
 std::vector<OptionRow> visible_rows() {
@@ -40,7 +40,7 @@ const std::vector<OptionRow>& rows() {
     return r;
 }
 
-bool is_bool(const std::string& s) { return s == "inputHint" || s == "fullscreen" || s == "alwaysDash" || s == "dubbing"; }
+bool is_bool(const std::string& s) { return s == "inputHint" || s == "fullscreen" || s == "alwaysDash" || s == "dubbing" || s == "eco30fps"; }
 
 int get_value(const std::string& s) {
     const config::Config& c = config::get();
@@ -48,6 +48,8 @@ int get_value(const std::string& s) {
     if (s == "fullscreen") return c.fullscreen;
     if (s == "alwaysDash") return c.always_dash;
     if (s == "dubbing") return c.dubbing;
+    if (s == "quality") return c.quality;
+    if (s == "eco30fps") return c.eco_30fps;
     if (s == "textSpeed") return c.text_speed;
     if (s == "autoSaves") return c.auto_saves;
     if (s == "dashBonus") return c.dash_bonus;
@@ -62,6 +64,8 @@ void set_value(const std::string& s, int v) {
     if (s == "inputHint") c.input_hint = v != 0;
     else if (s == "fullscreen") c.fullscreen = v != 0;
     else if (s == "alwaysDash") c.always_dash = v != 0;
+    else if (s == "eco30fps") c.eco_30fps = v != 0;
+    else if (s == "quality") c.quality = v;
     else if (s == "dubbing") {
         c.dubbing = v != 0;
         if (!c.dubbing) audio::stop_voice();
@@ -87,6 +91,9 @@ std::string status_text(const std::string& s) {
     int v = get_value(s);
     if (s == "dashBonus" || s == "bgmVolume" || s == "seVolume" || s == "voiceVolume") return std::to_string(v) + "%";
     if (is_bool(s)) return ui::menu_label(v ? "On" : "Off");
+    if (s == "quality") {
+        return ui::menu_label(v == 0 ? "PSP Mode" : "PPSSPP Mode");
+    }
     if (s == "textSpeed") {
         static const char* names[] = {"Slow", "Fast", "Instant"};
         return ui::menu_label(names[std::max(0, std::min(2, v))]);
@@ -107,10 +114,10 @@ public:
 
     void draw_item(int i) override {
         ui::Rect r = item_rect_for_text(i);
-        float status_w = 120;
+        float status_w = 200;
         float tw = r.w - status_w;
         text(ui::menu_label(rows()[i].label), r.x, r.y, tw, ui::LEFT);
-        text(status_text(rows()[i].symbol), tw, r.y, status_w, ui::RIGHT);
+        text(status_text(rows()[i].symbol), r.x + tw, r.y, status_w, ui::RIGHT);
     }
 
     void cursor_right(bool) override { input(1, false); }
@@ -127,7 +134,8 @@ private:
             return;
         }
         int lo = 0, hi = 100;
-        if (s == "textSpeed") hi = 2;
+        if (s == "quality") hi = 1;
+        else if (s == "textSpeed") hi = 2;
         else if (s == "autoSaves") hi = 5;
         else if (s == "dashBonus") {
             lo = 10;
@@ -151,7 +159,7 @@ public:
         capture_backdrop();
         win_ = OptionsWindow();
         float h = ui::Window::fitting_height((int)rows().size());
-        win_.move(440, (720 - h) / 2, 400, h);
+        win_.move(415, (720 - h) / 2, 450, h);
         win_.select(0);
         win_.on_ok = []() {};
         win_.on_cancel = []() { scenes::pop(); };
@@ -165,6 +173,7 @@ public:
 
     void terminate() override {
         config::save();
+        config::apply_quality();
     }
 
     void draw() override {

@@ -57,11 +57,15 @@ bool consume_resume();
 bool debug_warp(int& map, int& x, int& y, int& d);
 
 struct Mutex;
+struct Signal;
 using ThreadFn = void (*)();
 bool start_thread(ThreadFn fn);
 Mutex* mutex_create();
 void mutex_lock(Mutex* m);
 void mutex_unlock(Mutex* m);
+Signal* signal_create();
+void signal_wait(Signal* s);
+void signal_post(Signal* s);
 void sleep_ms(int ms);
 
 }

@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <chrono>
+#include <condition_variable>
 #include <fstream>
 #include <mutex>
 #include <thread>
@@ -189,6 +190,12 @@ struct Mutex {
     std::mutex m;
 };
 
+struct Signal {
+    std::mutex m;
+    std::condition_variable cv;
+    int count = 0;
+};
+
 bool start_thread(ThreadFn fn) {
     std::thread(fn).detach();
     return true;
@@ -197,6 +204,21 @@ bool start_thread(ThreadFn fn) {
 Mutex* mutex_create() { return new Mutex(); }
 void mutex_lock(Mutex* m) { m->m.lock(); }
 void mutex_unlock(Mutex* m) { m->m.unlock(); }
+
+Signal* signal_create() { return new Signal(); }
+
+void signal_wait(Signal* s) {
+    std::unique_lock<std::mutex> lk(s->m);
+    s->cv.wait(lk, [&] { return s->count > 0; });
+    s->count--;
+}
+
+void signal_post(Signal* s) {
+    std::lock_guard<std::mutex> lk(s->m);
+    s->count++;
+    s->cv.notify_one();
+}
+
 void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
 }

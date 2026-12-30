@@ -72,23 +72,24 @@ static void update_balloon(CharacterBase& c) {
     }
 }
 
-static std::vector<CharacterBase*> all_characters() {
-    std::vector<CharacterBase*> out;
-    for (Event* e : world::map().all_events()) out.push_back(e);
+template <typename Fn>
+static void for_each_character(Fn&& fn) {
+    for (const auto& ep : world::map().events) {
+        if (ep) fn(ep.get());
+    }
     auto& f = world::player().followers.data;
-    for (int i = (int)f.size() - 1; i >= 0; i--) out.push_back(&f[i]);
-    out.push_back(&world::player());
-    return out;
+    for (int i = (int)f.size() - 1; i >= 0; i--) fn(&f[i]);
+    fn(&world::player());
 }
 
 void update() {
-    for (CharacterBase* c : all_characters()) update_balloon(*c);
-    for (CharacterBase* c : all_characters()) {
+    for_each_character([](CharacterBase* c) {
+        update_balloon(*c);
         if (c->animation_id > 0) {
             c->animation_id = 0;
             c->animation_playing = false;
         }
-    }
+    });
 }
 
 void draw_character(const CharacterBase& c, float ox, float oy) {
@@ -120,13 +121,15 @@ void draw_base(float ox, float oy) {
     float mx = std::floor((float)(-m.display_x * GameMap::tile_width())) + ox;
     float my = std::floor((float)(-m.display_y * GameMap::tile_height())) + oy;
     custom::draw_map_layer(custom::LAYER_GROUND, mx, my);
-    std::vector<CharacterBase*> chars = all_characters();
-    std::vector<custom::SortItem> items;
-    items.reserve(chars.size() + 8);
-    for (size_t i = 0; i < chars.size(); i++) {
-        CharacterBase* c = chars[i];
-        items.push_back({c->screen_z(), c->screen_y(), (int)i, [c, ox, oy]() { draw_character(*c, ox, oy); }});
-    }
+    static std::vector<custom::SortItem> items;
+    items.clear();
+    int order = 0;
+    for_each_character([&](CharacterBase* c) {
+        int i = order++;
+        if (!c->transparent && !c->character_name.empty() && c->is_near_the_screen()) {
+            items.push_back({c->screen_z(), c->screen_y(), i, [c, ox, oy]() { draw_character(*c, ox, oy); }});
+        }
+    });
     custom::collect_sprites(items, ox, oy);
     std::stable_sort(items.begin(), items.end(), [](const custom::SortItem& a, const custom::SortItem& b) {
         if (a.z != b.z) return a.z < b.z;
@@ -135,7 +138,9 @@ void draw_base(float ox, float oy) {
     });
     for (auto& it : items) it.draw();
     custom::draw_map_layer(custom::LAYER_PAR, mx, my);
-    for (CharacterBase* c : chars) draw_balloon(*c, ox, oy);
+    if (!g_balloons.empty()) {
+        for_each_character([&](CharacterBase* c) { draw_balloon(*c, ox, oy); });
+    }
 }
 
 void draw_tone() {

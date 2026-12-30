@@ -16,11 +16,14 @@ struct Config {
     int voice_volume = 80;
     bool dubbing = true;
     bool swap_ok_cancel = false;
+    bool eco_30fps = false;
+    int quality = 0;
 };
 
 Config& get();
 void load();
 void save();
 void apply_volumes();
+void apply_quality();
 
 }

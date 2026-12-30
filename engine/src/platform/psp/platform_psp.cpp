@@ -3,6 +3,7 @@
 #include "../platform.h"
 #include "../common/testing.h"
 #include "../../core/fs.h"
+#include "../../game/config.h"
 
 #include <malloc.h>
 #include <pspaudio.h>
@@ -137,11 +138,14 @@ int pending_ticks() {
     unsigned last = g_last_vcount;
     g_last_vcount = now;
     if (last == 0 || scripted()) return 1;
-    return std::clamp((int)(now - last), 1, 4);
+    return std::clamp((int)(now - last), 1, 2);
 }
 
 void frame_end() {
     gfx::end_frame();
+    if (!scripted() && config::get().eco_30fps && g_last_vcount != 0) {
+        if ((int)(sceDisplayGetVcount() - g_last_vcount) < 2) sceDisplayWaitVblankStart();
+    }
     if (testing::shot_due(g_frame)) write_shot();
     g_frame++;
     if (g_opt.max_frames > 0 && g_frame >= (uint64_t)g_opt.max_frames) g_running = false;
@@ -176,6 +180,10 @@ struct Mutex {
     SceUID sema;
 };
 
+struct Signal {
+    SceUID sema;
+};
+
 static ThreadFn g_thread_fn = nullptr;
 
 static int thread_entry(SceSize, void*) {
@@ -198,6 +206,15 @@ Mutex* mutex_create() {
 
 void mutex_lock(Mutex* m) { sceKernelWaitSema(m->sema, 1, nullptr); }
 void mutex_unlock(Mutex* m) { sceKernelSignalSema(m->sema, 1); }
+
+Signal* signal_create() {
+    Signal* s = new Signal();
+    s->sema = sceKernelCreateSema("signal", 0, 0, 255, nullptr);
+    return s;
+}
+
+void signal_wait(Signal* s) { sceKernelWaitSema(s->sema, 1, nullptr); }
+void signal_post(Signal* s) { sceKernelSignalSema(s->sema, 1); }
 void sleep_ms(int ms) { sceKernelDelayThread(ms * 1000); }
 
 size_t free_memory() {

@@ -13,6 +13,8 @@ bool Font::load(const std::string& base) {
     if (!doc.load_data(base + ".fnt")) return false;
     const Value& r = doc.root();
     size_ = (float)r["size"].num(28);
+    float px = (float)r["px"].num(size_ * 0.375);
+    inv_scale_ = (px > 0) ? (0.375f * size_ / px) : 1.0f;
     ascent_ = (float)r["ascent"].num();
     descent_ = (float)r["descent"].num();
     const Value& gl = r["glyphs"];
@@ -62,21 +64,35 @@ float Font::measure(const std::string& text) const {
 float Font::draw_glyph(uint32_t cp, float x, float baseline, uint32_t color) const {
     const Glyph* g = glyph(cp);
     if (!g) return 0;
-    if (g->w > 0 && atlas_) {
+    if (g->w > 0 && atlas_ && !atlas_->chunks.empty()) {
         float top = render::sy(baseline - ascent_);
         float sxp = render::sx(x);
-        float base = std::floor(sxp);
-        int ph = (int)std::lround((sxp - base) * 3.0f);
-        if (ph >= 3) {
-            ph = 0;
-            base += 1;
+        if (inv_scale_ < 0.99f) {
+            const GlyphPhase& q = g->phase[0];
+            float px = sxp + q.ox * inv_scale_;
+            float py = top + q.oy * inv_scale_;
+            if (atlas_->chunks.size() == 1) {
+                const ImageChunk& c = atlas_->chunks[0];
+                gfx::sprite(c.tex, (float)q.x, (float)q.y, (float)(q.x + q.w), (float)(q.y + q.h), px, py, px + q.w * inv_scale_,
+                            py + q.h * inv_scale_, color, gfx::Blend::Normal, true);
+            } else {
+                render::blit_screen(atlas_, (float)q.x, (float)q.y, (float)q.w, (float)(q.h), px, py, px + q.w * inv_scale_,
+                                    py + q.h * inv_scale_, color, gfx::Blend::Normal, true);
+            }
+        } else {
+            float base = std::floor(sxp);
+            int ph = (int)std::lround((sxp - base) * 3.0f);
+            if (ph >= 3) {
+                ph = 0;
+                base += 1;
+            }
+            const GlyphPhase& q = g->phase[ph];
+            float px = base + q.ox;
+            float py = std::round(top) + q.oy;
+            const ImageChunk& c = atlas_->chunks[0];
+            gfx::sprite(c.tex, (float)q.x, (float)q.y, (float)(q.x + q.w), (float)(q.y + q.h), px, py, px + q.w, py + q.h, color,
+                        gfx::Blend::Normal, false);
         }
-        const GlyphPhase& q = g->phase[ph];
-        float px = base + q.ox;
-        float py = std::round(top) + q.oy;
-        const ImageChunk& c = atlas_->chunks[0];
-        gfx::sprite(c.tex, (float)q.x, (float)q.y, (float)(q.x + q.w), (float)(q.y + q.h), px, py, px + q.w, py + q.h, color,
-                    gfx::Blend::Normal, false);
     }
     return g->adv;
 }

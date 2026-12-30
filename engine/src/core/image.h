@@ -25,7 +25,7 @@ constexpr float SCALE = 0.375f;
 constexpr float OFFSET_X = 0.0f;
 constexpr float OFFSET_Y = 1.0f;
 
-Image* load_data(const std::string& rel);
+Image* load_data(const std::string& rel, bool allow_half = false);
 std::string resolve(const std::string& folder, const std::string& name, const char* ext);
 Image* get(const std::string& folder, const std::string& name);
 Image* get_path(const std::string& rel);
@@ -33,6 +33,8 @@ void preload(const std::string& folder, const std::string& name);
 void prefetch(const std::string& folder, const std::string& name);
 void prefetch_path(const std::string& rel);
 void set_budget(size_t bytes);
+void set_low_quality(bool enabled);
+bool low_quality();
 void trim();
 void tick();
 void clear();

@@ -78,10 +78,20 @@ public:
         for (size_t i = 0; i < node.size(); i++) scan_script(node[i]);
     }
 
+    const Value* last_prefetch_list = nullptr;
+    int last_prefetch_idx = -1;
+
     void prefetch_ahead() {
         const Interpreter* in = world::map().interpreter.get();
         while (in && in->child) in = in->child.get();
-        if (!in || !in->list) return;
+        if (!in || !in->list) {
+            last_prefetch_list = nullptr;
+            last_prefetch_idx = -1;
+            return;
+        }
+        if (in->list == last_prefetch_list && in->index == last_prefetch_idx) return;
+        last_prefetch_list = in->list;
+        last_prefetch_idx = in->index;
         const Value& list = *in->list;
         int end = std::min((int)list.size(), in->index + 60);
         for (int i = in->index; i < end; i++) {

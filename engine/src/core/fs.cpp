@@ -151,6 +151,7 @@ DataFile* open_data(const std::string& rel) {
         if (!e) return nullptr;
         FILE* f = std::fopen(g_source.c_str(), "rb");
         if (!f) return nullptr;
+        std::setvbuf(f, nullptr, _IOFBF, 32768);
         DataFile* d = new DataFile();
         d->f = f;
         d->base = g_base + e->offset;
@@ -163,6 +164,7 @@ DataFile* open_data(const std::string& rel) {
     }
     FILE* f = std::fopen((g_dir + "/" + rel).c_str(), "rb");
     if (!f) return nullptr;
+    std::setvbuf(f, nullptr, _IOFBF, 32768);
     DataFile* d = new DataFile();
     d->f = f;
     std::fseek(f, 0, SEEK_END);

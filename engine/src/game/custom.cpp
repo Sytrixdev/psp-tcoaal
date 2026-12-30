@@ -183,17 +183,14 @@ static void hint_process() {
         case 8: fy--; break;
     }
     int found = 0;
-    for (Event* e : world::map().events_xy(x, y)) {
-        if (e->trigger == 0 && event_enabled(*e)) found = e->event_id;
+    int found_front = 0;
+    for (const auto& ep : world::map().events) {
+        if (!ep) continue;
+        Event* e = ep.get();
+        if (e->trigger == 0 && e->pos(x, y) && event_enabled(*e)) found = e->event_id;
+        else if (found_front == 0 && e->trigger == 0 && e->priority_type == 1 && e->pos(fx, fy) && event_enabled(*e)) found_front = e->event_id;
     }
-    if (found == 0) {
-        for (Event* e : world::map().events_xy(fx, fy)) {
-            if (e->trigger == 0 && e->priority_type == 1 && event_enabled(*e)) {
-                found = e->event_id;
-                break;
-            }
-        }
-    }
+    if (found == 0) found = found_front;
     if (found > 0) {
         if (std::min(1 - std::abs(x - p.real_x), 1 - std::abs(y - p.real_y)) > 0.75) {
             if (!g_hint.active) {

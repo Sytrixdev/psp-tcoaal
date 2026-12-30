@@ -122,6 +122,7 @@ int texture_width(const Texture* t) { return t ? t->w : 0; }
 int texture_height(const Texture* t) { return t ? t->h : 0; }
 
 void init() {
+    sceKernelDcacheWritebackInvalidateRange(g_list, sizeof(g_list));
     sceGuInit();
     sceGuStart(GU_DIRECT, g_list);
     sceGuDrawBuffer(GU_PSM_8888, (void*)0, BUF_W);
@@ -212,7 +213,6 @@ void begin_frame(uint32_t clear_color) {
 
 void end_frame() {
     flush();
-    sceKernelDcacheWritebackAll();
     sceGuFinish();
     sceGuSync(0, 0);
     collect_garbage();

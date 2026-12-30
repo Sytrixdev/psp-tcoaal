@@ -32,6 +32,7 @@ public:
 
 private:
     float size_ = 28;
+    float inv_scale_ = 1.0f;
     float ascent_ = 0;
     float descent_ = 0;
     Image* atlas_ = nullptr;

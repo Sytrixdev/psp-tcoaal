@@ -352,7 +352,8 @@ static std::string g_voice_id;
 
 static void start_voice() {
     if (g_voice_id.empty()) return;
-    std::string rel = "vo/" + g_voice_id + ".ogg";
+    std::string rel = "vo/" + g_voice_id + ".qoa";
+    if (!fs::data_exists(rel)) rel = "vo/" + g_voice_id + ".ogg";
     g_voice_id.clear();
     if (!config::get().dubbing || !fs::data_exists(rel)) return;
     plat::log("voice %s", rel.c_str());

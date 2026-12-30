@@ -4,6 +4,7 @@
 
 #include "../core/audio.h"
 #include "../core/fs.h"
+#include "../core/image.h"
 #include "../platform/platform.h"
 #include "saveio.h"
 
@@ -25,6 +26,7 @@ static void clamp_all() {
     c.me_volume = std::clamp(c.me_volume, 0, 100);
     c.se_volume = std::clamp(c.se_volume, 0, 100);
     c.voice_volume = std::clamp(c.voice_volume, 0, 100);
+    c.quality = std::clamp(c.quality, 0, 1);
 }
 
 void load() {
@@ -53,9 +55,12 @@ void load() {
         n("voiceVolume", c.voice_volume);
         b("dubbing", c.dubbing);
         b("swapOkCancel", c.swap_ok_cancel);
+        b("eco30fps", c.eco_30fps);
+        n("quality", c.quality);
     }
     clamp_all();
     apply_volumes();
+    apply_quality();
 }
 
 void save() {
@@ -63,13 +68,17 @@ void save() {
     saveio::Node o = saveio::Node::object();
     o.set("autoSaves", c.auto_saves).set("inputHint", c.input_hint).set("textSpeed", c.text_speed).set("fullscreen", c.fullscreen);
     o.set("alwaysDash", c.always_dash).set("dashBonus", c.dash_bonus).set("bgmVolume", c.bgm_volume).set("bgsVolume", c.bgs_volume);
-    o.set("meVolume", c.me_volume).set("seVolume", c.se_volume).set("voiceVolume", c.voice_volume).set("dubbing", c.dubbing).set("swapOkCancel", c.swap_ok_cancel);
+    o.set("meVolume", c.me_volume).set("seVolume", c.se_volume).set("voiceVolume", c.voice_volume).set("dubbing", c.dubbing).set("swapOkCancel", c.swap_ok_cancel).set("eco30fps", c.eco_30fps).set("quality", c.quality);
     if (!saveio::write_file(path(), o)) plat::log("failed to write config");
 }
 
 void apply_volumes() {
     audio::set_volumes(g_config.bgm_volume, g_config.bgs_volume, g_config.me_volume, g_config.se_volume);
     audio::set_voice_volume(g_config.voice_volume);
+}
+
+void apply_quality() {
+    images::set_low_quality(g_config.quality == 0);
 }
 
 }

@@ -8,7 +8,7 @@ int main(int argc, char** argv) {
     if (!plat::init(argc, argv)) return 1;
     audio::init();
 #ifdef PSP
-    images::set_budget(22u << 20);
+    images::set_budget(24u << 20);
 #else
     images::set_budget(32u << 20);
 #endif

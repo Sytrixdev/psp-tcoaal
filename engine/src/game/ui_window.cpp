@@ -263,9 +263,11 @@ void draw_port_credit() {
     uint32_t col = render::color_rgba(255, 255, 255, 200);
     std::string ver = std::string("v") + TCOAAL_COMMIT;
     std::string by = "ported by kotwicha";
+    std::string mod = "Modified and improved by SytrixDev";
     float right = 1280 - 24;
     f->draw(ver, right - f->measure(ver), 44, col);
     f->draw(by, right - f->measure(by), 74, col);
+    f->draw(mod, right - f->measure(mod), 104, col);
 }
 
 void Window::text(const std::string& s, float tx, float ty, float max_w, Align align, int alpha, const Rgb& c, int size) {

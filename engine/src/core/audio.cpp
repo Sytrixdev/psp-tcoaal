@@ -10,10 +10,12 @@
 #include <unordered_map>
 #include <vector>
 
+#ifndef NO_VORBIS
 #ifdef USE_TREMOR
 #include <tremor/ivorbisfile.h>
 #else
 #include <vorbis/vorbisfile.h>
+#endif
 #endif
 
 #include "../platform/audio_out.h"
@@ -23,6 +25,48 @@
 
 namespace audio {
 
+constexpr int QOA_SLICE_LEN = 20;
+constexpr int QOA_SLICES_PER_FRAME = 256;
+constexpr int QOA_FRAME_LEN = QOA_SLICES_PER_FRAME * QOA_SLICE_LEN;
+constexpr int QOA_HEADER_SIZE = 24;
+
+static const int qoa_dequant_tab[16][8] = {
+    {1, -1, 3, -3, 5, -5, 7, -7},
+    {5, -5, 18, -18, 32, -32, 49, -49},
+    {16, -16, 53, -53, 95, -95, 147, -147},
+    {34, -34, 113, -113, 203, -203, 315, -315},
+    {63, -63, 210, -210, 378, -378, 588, -588},
+    {104, -104, 345, -345, 621, -621, 966, -966},
+    {158, -158, 528, -528, 950, -950, 1477, -1477},
+    {228, -228, 760, -760, 1368, -1368, 2128, -2128},
+    {316, -316, 1053, -1053, 1895, -1895, 2947, -2947},
+    {422, -422, 1405, -1405, 2529, -2529, 3934, -3934},
+    {548, -548, 1828, -1828, 3290, -3290, 5117, -5117},
+    {696, -696, 2320, -2320, 4176, -4176, 6496, -6496},
+    {868, -868, 2893, -2893, 5207, -5207, 8099, -8099},
+    {1064, -1064, 3548, -3548, 6386, -6386, 9933, -9933},
+    {1286, -1286, 4288, -4288, 7718, -7718, 12005, -12005},
+    {1536, -1536, 5120, -5120, 9216, -9216, 14336, -14336},
+};
+
+struct QoaLms {
+    int32_t history[4];
+    int32_t weights[4];
+};
+
+static inline int qoa_clamp_s16(int v) {
+    if ((uint32_t)(v + 32768) > 65535u) return v < -32768 ? -32768 : 32767;
+    return v;
+}
+
+static inline uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static inline uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+static inline uint64_t rd64(const uint8_t* p) {
+    uint32_t lo = rd32(p), hi = rd32(p + 4);
+    return (uint64_t)lo | ((uint64_t)hi << 32);
+}
+
+#ifndef NO_VORBIS
 static size_t cb_read(void* ptr, size_t size, size_t nmemb, void* src) {
     if (!size) return 0;
     return fs::data_read((fs::DataFile*)src, ptr, size * nmemb) / size;
@@ -42,6 +86,7 @@ static long decode(OggVorbis_File* vf, char* buf, int len) {
     return ov_read(vf, buf, len, 0, 2, 1, &bs);
 #endif
 }
+#endif
 
 struct Pcm {
     std::vector<int16_t> data;
@@ -51,8 +96,16 @@ struct Pcm {
 };
 
 struct Stream {
+    bool is_qoa = false;
+    fs::DataFile* qoa_file = nullptr;
+    int64_t qoa_frame_idx = 0;
+    int qoa_pos = 0;
+    int qoa_len = 0;
+    int16_t qoa_pcm[QOA_FRAME_LEN * 2];
+#ifndef NO_VORBIS
     OggVorbis_File vf;
     bool open = false;
+#endif
     int rate = 44100;
     int channels = 2;
     int64_t loop_start = 0;
@@ -62,7 +115,10 @@ struct Stream {
     bool loop = false;
     bool eof = false;
     ~Stream() {
+        if (qoa_file) fs::data_close(qoa_file);
+#ifndef NO_VORBIS
         if (open) ov_clear(&vf);
+#endif
     }
 };
 
@@ -116,9 +172,87 @@ static bool is_hashed_name(const std::string& n) {
 
 static std::string rel_for(const char* folder, const std::string& name) {
     std::string rel = is_hashed_name(name) ? std::string("audio/") + folder + "/" + name : hash_path(std::string("audio/") + folder + "/" + name + ".ogg");
+    std::string qoa = rel + ".qoa";
+    if (fs::data_exists(qoa)) return qoa;
     return rel + ".ogg";
 }
 
+static bool qoa_decode_frame(Stream* s, int64_t fidx) {
+    if (!s->qoa_file || fidx < 0) return false;
+    int64_t start = fidx * QOA_FRAME_LEN;
+    if (start >= s->total) return false;
+    int flen = (int)std::min<int64_t>(QOA_FRAME_LEN, s->total - start);
+    int ch = s->channels;
+    int slices = (flen + QOA_SLICE_LEN - 1) / QOA_SLICE_LEN;
+    int64_t frame_stride = (int64_t)ch * (16 + QOA_SLICES_PER_FRAME * 8);
+    int64_t off = QOA_HEADER_SIZE + fidx * frame_stride;
+    if (fs::data_tell(s->qoa_file) != off && fs::data_seek(s->qoa_file, off, SEEK_SET) != 0) return false;
+
+    uint8_t lms_raw[32];
+    if (fs::data_read(s->qoa_file, lms_raw, (size_t)ch * 16) != (size_t)ch * 16) return false;
+    QoaLms lms[2];
+    for (int c = 0; c < ch; c++) {
+        const uint8_t* p = lms_raw + c * 16;
+        for (int i = 0; i < 4; i++) lms[c].history[i] = (int16_t)rd16(p + i * 2);
+        for (int i = 0; i < 4; i++) lms[c].weights[i] = (int16_t)rd16(p + 8 + i * 2);
+    }
+
+    uint8_t sbuf[QOA_SLICES_PER_FRAME * 2 * 8];
+    size_t need = (size_t)slices * ch * 8;
+    if (fs::data_read(s->qoa_file, sbuf, need) != need) return false;
+
+    const uint8_t* sp = sbuf;
+    for (int off = 0; off < flen; off += QOA_SLICE_LEN) {
+        int slen = std::min(QOA_SLICE_LEN, flen - off);
+        for (int c = 0; c < ch; c++) {
+            uint64_t slice = rd64(sp);
+            sp += 8;
+            int sf = (int)((slice >> 60) & 15);
+            const int* dq_tab = qoa_dequant_tab[sf];
+            QoaLms& st = lms[c];
+            int shift = 57;
+            for (int i = 0; i < slen; i++, shift -= 3) {
+                int q = (int)((slice >> shift) & 7);
+                int64_t pred = (int64_t)st.weights[0] * st.history[0] + (int64_t)st.weights[1] * st.history[1] +
+                               (int64_t)st.weights[2] * st.history[2] + (int64_t)st.weights[3] * st.history[3];
+                int dq = dq_tab[q];
+                int rec = qoa_clamp_s16((int)(pred >> 13) + dq);
+                int delta = dq >> 4;
+                for (int k = 0; k < 4; k++) st.weights[k] += st.history[k] < 0 ? -delta : delta;
+                st.history[0] = st.history[1];
+                st.history[1] = st.history[2];
+                st.history[2] = st.history[3];
+                st.history[3] = rec;
+                s->qoa_pcm[(off + i) * ch + c] = (int16_t)rec;
+            }
+        }
+    }
+    s->qoa_frame_idx = fidx;
+    s->qoa_pos = 0;
+    s->qoa_len = flen;
+    return true;
+}
+
+static int stream_seek(Stream* s, int64_t frame) {
+    if (frame < 0) frame = 0;
+    if (s->is_qoa) {
+        int64_t fidx = frame / QOA_FRAME_LEN;
+        if (!qoa_decode_frame(s, fidx)) return -1;
+        s->qoa_pos = (int)(frame % QOA_FRAME_LEN);
+        if (s->qoa_pos > s->qoa_len) s->qoa_pos = s->qoa_len;
+        s->next_frame = frame;
+        return 0;
+    }
+#ifndef NO_VORBIS
+    if (ov_pcm_seek(&s->vf, frame) != 0) return -1;
+    s->next_frame = frame;
+    return 0;
+#else
+    return -1;
+#endif
+}
+
+#ifndef NO_VORBIS
 static int64_t comment_int(OggVorbis_File* vf, const char* key) {
     vorbis_comment* vc = ov_comment(vf, -1);
     if (!vc) return -1;
@@ -129,13 +263,37 @@ static int64_t comment_int(OggVorbis_File* vf, const char* key) {
     }
     return -1;
 }
+#endif
 
 static std::unique_ptr<Stream> open_stream_rel(const std::string& rel, bool loop) {
-    fs::DataFile* f = fs::open_data(rel);
+    std::string path = rel;
+    if (!fs::data_exists(path) && path.size() > 4 && path.compare(path.size() - 4, 4, ".ogg") == 0) {
+        std::string alt = path.substr(0, path.size() - 4) + ".qoa";
+        if (fs::data_exists(alt)) path = alt;
+    }
+    fs::DataFile* f = fs::open_data(path);
     if (!f) {
         plat::log("missing audio %s", rel.c_str());
         return nullptr;
     }
+    uint8_t hdr[QOA_HEADER_SIZE];
+    if (fs::data_read(f, hdr, QOA_HEADER_SIZE) == QOA_HEADER_SIZE && std::memcmp(hdr, "TQOA", 4) == 0) {
+        std::unique_ptr<Stream> s(new Stream());
+        s->is_qoa = true;
+        s->qoa_file = f;
+        s->rate = (int)rd32(hdr + 4);
+        s->channels = std::clamp((int)rd16(hdr + 8), 1, 2);
+        s->total = (int64_t)rd32(hdr + 12);
+        uint32_t ls = rd32(hdr + 16), le = rd32(hdr + 20);
+        s->loop = loop;
+        if (le > ls && le <= (uint32_t)s->total) {
+            s->loop_start = ls;
+            s->loop_end = le;
+        }
+        return s;
+    }
+#ifndef NO_VORBIS
+    fs::data_seek(f, 0, SEEK_SET);
     std::unique_ptr<Stream> s(new Stream());
     ov_callbacks cb{cb_read, cb_seek, cb_close, cb_tell};
     if (ov_open_callbacks(f, &s->vf, nullptr, 0, cb) != 0) {
@@ -155,47 +313,53 @@ static std::unique_ptr<Stream> open_stream_rel(const std::string& rel, bool loop
         s->loop_end = ls + ll;
     }
     return s;
+#else
+    fs::data_close(f);
+    return nullptr;
+#endif
 }
 
 static std::unique_ptr<Stream> open_stream(const char* folder, const std::string& name, bool loop) { return open_stream_rel(rel_for(folder, name), loop); }
 
-static std::shared_ptr<Pcm> load_se(const std::string& name) {
-    auto it = g_se_cache.find(name);
-    if (it != g_se_cache.end()) return it->second;
-    std::unique_ptr<Stream> s = open_stream("se", name, false);
-    if (!s) return nullptr;
-    auto pcm = std::make_shared<Pcm>();
-    pcm->rate = s->rate;
-    pcm->channels = s->channels;
-    if (s->total > 0) pcm->data.reserve((size_t)s->total * s->channels);
-    char tmp[8192];
-    for (;;) {
-        long got = decode(&s->vf, tmp, sizeof(tmp));
-        if (got <= 0) break;
-        size_t n = (size_t)got / 2;
-        size_t old = pcm->data.size();
-        pcm->data.resize(old + n);
-        std::memcpy(&pcm->data[old], tmp, n * 2);
-    }
-    pcm->frames = pcm->data.size() / std::max(1, pcm->channels);
-    g_se_cache[name] = pcm;
-    g_se_order.push_back(name);
-    g_se_bytes += pcm->data.size() * 2;
-    while (g_se_bytes > (6u << 20) && g_se_order.size() > 1) {
-        std::string victim = g_se_order.front();
-        g_se_order.erase(g_se_order.begin());
-        auto v = g_se_cache.find(victim);
-        if (v != g_se_cache.end()) {
-            g_se_bytes -= v->second->data.size() * 2;
-            g_se_cache.erase(v);
-        }
-    }
-    return pcm;
-}
-
 static int read_stream(Stream* s, int16_t* out, int want) {
     int ch = s->channels;
     int len = 0;
+    if (s->is_qoa) {
+        while (len < want) {
+            if (s->loop && s->loop_end > 0 && s->next_frame >= s->loop_end) {
+                if (stream_seek(s, s->loop_start) != 0) return len;
+            }
+            if (s->qoa_pos >= s->qoa_len) {
+                int64_t next_idx = s->qoa_len ? (s->qoa_frame_idx + 1) : 0;
+                if (!qoa_decode_frame(s, next_idx)) {
+                    if (s->loop && s->total > 0) {
+                        int64_t target = s->loop_end > 0 ? s->loop_start : 0;
+                        if (stream_seek(s, target) != 0) return len;
+                        continue;
+                    }
+                    return len;
+                }
+            }
+            int avail = s->qoa_len - s->qoa_pos;
+            int64_t limit = (s->loop && s->loop_end > 0) ? (s->loop_end - s->next_frame) : avail;
+            int n = (int)std::min<int64_t>(want - len, std::min<int64_t>(avail, std::max<int64_t>(limit, 1)));
+            const int16_t* src = &s->qoa_pcm[s->qoa_pos * ch];
+            if (ch == 2) {
+                std::memcpy(out + len * 2, src, (size_t)n * 4);
+            } else {
+                for (int i = 0; i < n; i++) {
+                    int16_t v = src[i];
+                    out[(len + i) * 2] = v;
+                    out[(len + i) * 2 + 1] = v;
+                }
+            }
+            s->qoa_pos += n;
+            s->next_frame += n;
+            len += n;
+        }
+        return len;
+    }
+#ifndef NO_VORBIS
     char tmp[1024 * 2 * 2];
     while (len < want) {
         if (s->loop && s->loop_end > 0 && s->next_frame >= s->loop_end) {
@@ -225,7 +389,41 @@ static int read_stream(Stream* s, int16_t* out, int want) {
         len += n;
         s->next_frame += n;
     }
+#endif
     return len;
+}
+
+static std::shared_ptr<Pcm> load_se(const std::string& name) {
+    auto it = g_se_cache.find(name);
+    if (it != g_se_cache.end()) return it->second;
+    std::unique_ptr<Stream> s = open_stream("se", name, false);
+    if (!s) return nullptr;
+    auto pcm = std::make_shared<Pcm>();
+    pcm->rate = s->rate;
+    pcm->channels = 2;
+    if (s->total > 0) pcm->data.reserve((size_t)s->total * 2);
+    int16_t tmp[2048 * 2];
+    for (;;) {
+        int n = read_stream(s.get(), tmp, 2048);
+        if (n <= 0) break;
+        size_t old = pcm->data.size();
+        pcm->data.resize(old + (size_t)n * 2);
+        std::memcpy(&pcm->data[old], tmp, (size_t)n * 4);
+    }
+    pcm->frames = pcm->data.size() / 2;
+    g_se_cache[name] = pcm;
+    g_se_order.push_back(name);
+    g_se_bytes += pcm->data.size() * 2;
+    while (g_se_bytes > (3u << 20) && g_se_order.size() > 1) {
+        std::string victim = g_se_order.front();
+        g_se_order.erase(g_se_order.begin());
+        auto v = g_se_cache.find(victim);
+        if (v != g_se_cache.end()) {
+            g_se_bytes -= v->second->data.size() * 2;
+            g_se_cache.erase(v);
+        }
+    }
+    return pcm;
 }
 
 static bool refill(Voice& v) {
@@ -249,7 +447,7 @@ static bool refill(Voice& v) {
     if (!s) return false;
     v.buf_start += v.buf_len;
     v.buf_pos = 0;
-    v.buf_len = read_stream(s, v.buf, 1024);
+    v.buf_len = read_stream(s, v.buf, 2048);
     return v.buf_len > 0;
 }
 
@@ -275,6 +473,23 @@ static void mix_voice(Voice& v, int32_t* acc, int frames, int kind_vol) {
         }
         v.primed = true;
         v.frac = 0;
+    }
+    if (v.step == 65536 && v.gain_step == 0 && v.frac == 0) {
+        int32_t g = v.gain >> 9;
+        int32_t gl = (kl * g) >> 15;
+        int32_t gr = (kr * g) >> 15;
+        for (int i = 0; i < frames; i++) {
+            acc[i * 2] += (v.prev_l * gl) >> 15;
+            acc[i * 2 + 1] += (v.prev_r * gr) >> 15;
+            v.prev_l = v.cur_l;
+            v.prev_r = v.cur_r;
+            v.played++;
+            if (!next_frame(v, v.cur_l, v.cur_r)) {
+                v.active = false;
+                return;
+            }
+        }
+        return;
     }
     for (int i = 0; i < frames; i++) {
         int32_t t = (int32_t)(v.frac >> 2);
@@ -385,7 +600,7 @@ static void apply_params(Voice& v, const Track& t, int rate) {
 static void start_stream(Voice& v, int kind, const char* folder, const Track& t, double pos, bool loop) {
     std::unique_ptr<Stream> s = open_stream(folder, t.name, loop);
     int64_t start_frame = 0;
-    static int16_t pre[1024 * 2];
+    static int16_t pre[2048 * 2];
     int pre_len = 0;
     if (s) {
         if (pos > 0) {
@@ -394,12 +609,9 @@ static void start_stream(Voice& v, int kind, const char* folder, const Track& t,
                 if (s->loop_end > 0 && frame >= s->loop_end) frame = s->loop_start + (frame - s->loop_start) % std::max<int64_t>(1, s->loop_end - s->loop_start);
                 frame %= s->total;
             }
-            if (ov_pcm_seek(&s->vf, frame) == 0) {
-                s->next_frame = frame;
-                start_frame = frame;
-            }
+            if (stream_seek(s.get(), frame) == 0) start_frame = frame;
         }
-        pre_len = read_stream(s.get(), pre, 1024);
+        pre_len = read_stream(s.get(), pre, 2048);
     }
     audio_out::lock();
     reset_voice(v);
@@ -666,7 +878,7 @@ static void reopen(Voice& v) {
     if (!s) return;
     int64_t frame = v.buf_start + v.buf_pos;
     if (s->total > 0) frame %= s->total;
-    if (ov_pcm_seek(&s->vf, frame) != 0) frame = 0;
+    if (stream_seek(s.get(), frame) != 0) frame = 0;
     s->next_frame = frame;
     audio_out::lock();
     v.stream = std::move(s);
@@ -691,7 +903,7 @@ void set_voice_volume(int v) {
 
 void play_voice(const std::string& rel) {
     std::unique_ptr<Stream> s = open_stream_rel(rel, false);
-    static int16_t pre[1024 * 2];
+    static int16_t pre[2048 * 2];
     int pre_len = s ? read_stream(s.get(), pre, 1024) : 0;
     audio_out::lock();
     reset_voice(g_voice);
