@@ -29,19 +29,6 @@ void apply_clip() {
     else gfx::reset_scissor();
 }
 
-bool band_clip(int y0, int y1) {
-    int x0 = 0, x1 = gfx::SCREEN_W;
-    if (g_clip_on) {
-        x0 = g_cx0;
-        x1 = g_cx1;
-        y0 = std::max(y0, g_cy0);
-        y1 = std::min(y1, g_cy1);
-    }
-    if (y1 <= y0 || x1 <= x0) return false;
-    gfx::set_scissor(x0, y0, x1 - x0, y1 - y0);
-    return true;
-}
-
 Image* skin() { return images::get("img/system", "Window"); }
 
 bool is_digit(char c) { return c >= '0' && c <= '9'; }
@@ -179,22 +166,9 @@ void draw_glyph(const TextGlyph& g, int alpha, float ox, float oy) {
     if (!f) return;
     uint32_t col = text_color(g.color, alpha);
     float x = ox + g.x, base = oy + g.base;
-    if (!g.italic || g.bold) {
-        f->draw_glyph(g.cp, x, base, col);
-        if (g.bold) f->draw_glyph(g.cp, x + BOLD_DX, base, col);
-        return;
-    }
-    const Glyph* gl = f->glyph(g.cp);
-    if (!gl || gl->w <= 0) return;
-    float top = render::sy(base - f->ascent()) + gl->oy;
-    float sbase = render::sy(base);
-    int y0 = (int)std::floor(top), y1 = (int)std::ceil(top + gl->h);
-    for (int y = y0; y < y1; y += 2) {
-        if (!band_clip(y, y + 2)) continue;
-        float shift = (sbase - ((float)y + 1.0f)) * ITALIC_SKEW / images::SCALE;
-        f->draw_glyph(g.cp, x + shift, base, col);
-    }
-    apply_clip();
+    float skew = g.italic ? ITALIC_SKEW : 0.0f;
+    f->draw_glyph(g.cp, x, base, col, skew);
+    if (g.bold) f->draw_glyph(g.cp, x + BOLD_DX, base, col, skew);
 }
 
 void draw_glyphs(const std::vector<TextGlyph>& gs, int alpha, float ox, float oy) {

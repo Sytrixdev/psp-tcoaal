@@ -27,7 +27,7 @@ public:
     float measure(const std::string& text) const;
     float advance(uint32_t cp) const;
     float draw(const std::string& text, float x, float baseline, uint32_t color) const;
-    float draw_glyph(uint32_t cp, float x, float baseline, uint32_t color) const;
+    float draw_glyph(uint32_t cp, float x, float baseline, uint32_t color, float italic_skew = 0.0f) const;
     const Glyph* glyph(uint32_t cp) const;
 
 private:

@@ -61,37 +61,59 @@ float Font::measure(const std::string& text) const {
     return w;
 }
 
-float Font::draw_glyph(uint32_t cp, float x, float baseline, uint32_t color) const {
+float Font::draw_glyph(uint32_t cp, float x, float baseline, uint32_t color, float italic_skew) const {
     const Glyph* g = glyph(cp);
     if (!g) return 0;
     if (g->w > 0 && atlas_ && !atlas_->chunks.empty()) {
         float top = render::sy(baseline - ascent_);
         float sxp = render::sx(x);
+        float px, py, pw, ph;
+        GlyphPhase q;
+        bool smooth = true;
         if (inv_scale_ < 0.99f) {
-            const GlyphPhase& q = g->phase[0];
-            float px = sxp + q.ox * inv_scale_;
-            float py = top + q.oy * inv_scale_;
-            if (atlas_->chunks.size() == 1) {
-                const ImageChunk& c = atlas_->chunks[0];
-                gfx::sprite(c.tex, (float)q.x, (float)q.y, (float)(q.x + q.w), (float)(q.y + q.h), px, py, px + q.w * inv_scale_,
-                            py + q.h * inv_scale_, color, gfx::Blend::Normal, true);
-            } else {
-                render::blit_screen(atlas_, (float)q.x, (float)q.y, (float)q.w, (float)(q.h), px, py, px + q.w * inv_scale_,
-                                    py + q.h * inv_scale_, color, gfx::Blend::Normal, true);
-            }
+            q = g->phase[0];
+            px = sxp + q.ox * inv_scale_;
+            py = top + q.oy * inv_scale_;
+            pw = q.w * inv_scale_;
+            ph = q.h * inv_scale_;
         } else {
             float base = std::floor(sxp);
-            int ph = (int)std::lround((sxp - base) * 3.0f);
-            if (ph >= 3) {
-                ph = 0;
+            int ph_idx = (int)std::lround((sxp - base) * 3.0f);
+            if (ph_idx >= 3) {
+                ph_idx = 0;
                 base += 1;
             }
-            const GlyphPhase& q = g->phase[ph];
-            float px = base + q.ox;
-            float py = std::round(top) + q.oy;
+            q = g->phase[ph_idx];
+            px = base + q.ox;
+            py = std::round(top) + q.oy;
+            pw = (float)q.w;
+            ph = (float)q.h;
+            smooth = (italic_skew != 0.0f);
+        }
+        if (italic_skew != 0.0f && atlas_->chunks.size() == 1) {
+            float sbase = render::sy(baseline);
+            float top_dx = (sbase - py) * italic_skew;
+            float bot_dx = (sbase - (py + ph)) * italic_skew;
+            float xy[8] = {
+                px + top_dx, py,
+                px + pw + top_dx, py,
+                px + pw + bot_dx, py + ph,
+                px + bot_dx, py + ph,
+            };
+            float uv[8] = {
+                (float)q.x, (float)q.y,
+                (float)(q.x + q.w), (float)q.y,
+                (float)(q.x + q.w), (float)(q.y + q.h),
+                (float)q.x, (float)(q.y + q.h),
+            };
+            gfx::draw_quad(atlas_->chunks[0].tex, uv, xy, color, gfx::Blend::Normal, true);
+        } else if (atlas_->chunks.size() == 1) {
             const ImageChunk& c = atlas_->chunks[0];
-            gfx::sprite(c.tex, (float)q.x, (float)q.y, (float)(q.x + q.w), (float)(q.y + q.h), px, py, px + q.w, py + q.h, color,
-                        gfx::Blend::Normal, false);
+            gfx::sprite(c.tex, (float)q.x, (float)q.y, (float)(q.x + q.w), (float)(q.y + q.h), px, py, px + pw, py + ph, color,
+                        gfx::Blend::Normal, smooth);
+        } else {
+            render::blit_screen(atlas_, (float)q.x, (float)q.y, (float)q.w, (float)q.h, px, py, px + pw, py + ph, color,
+                                gfx::Blend::Normal, smooth);
         }
     }
     return g->adv;
