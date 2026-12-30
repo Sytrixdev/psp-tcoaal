@@ -6,19 +6,22 @@ This repository contains **no game content**. You bring your own copy of the gam
 single `EBOOT.PBP` for a PSP or PPSSPP. Every image, sound and line of dialogue comes from your copy. Please
 [buy the game on Steam](https://store.steampowered.com/app/2378900/); the port is useless without it.
 
-## Changes in this fork
+## Changes in this fork (vs original)
 
-- **3.0.12 & 3.0.13 support** in both the native builder and the web builder.
-- **Options → Quality (`PSP Mode` / `PPSSPP Mode`):**
-  - `PSP Mode` *(default)*: native `480×270` (`0.375x`) textures matching the PSP screen with smoothed font rendering and minimal memory bandwidth.
-  - `PPSSPP Mode`: sharp `0.75x` HD artwork and fonts with bilinear filtering for phones and emulators.
-- **Options → `30 FPS Mode`:** optional vblank cap for lower power draw and less heat.
-- **QOA integer audio & LZ4 texture compression:** eliminates Vorbis/Tremor static and reduces CPU overhead (especially on iOS PPSSPP without JIT and real PSP hardware).
-- **Bidirectional save converter (`PC ↔ PSP`):** convert `.rpgsave` and `.sav` saves (including autosaves and `global`) via the browser page (`web/`) or `tools/convert_saves.py` (`--to-pc` for PSP → PC).
+| Feature | Original ([meetox80/psp-tcoaal](https://github.com/meetox80/psp-tcoaal)) | This fork (SytrixDev) |
+|---|---|---|
+| **Game versions** | `3.0.12` only | `3.0.12` and `3.0.13` (native, CMake, and web builder) |
+| **Visual quality** | Fixed `0.375x` (`480×270`) textures and fonts | **Options → Quality**: **`PSP Mode`** *(default, `480×270` `0.375x` textures + smoothed font)* and **`PPSSPP Mode`** *(`0.75x` HD artwork/fonts + `GU_LINEAR` for phones/emulators)* |
+| **Frame rate cap** | 60 FPS only | **Options → `30 FPS Mode`** (`eco30fps`) to reduce heat and power draw |
+| **Audio codec** | OGG Vorbis / Tremor (`BLOCK = 1024`) | Build-time OGG → **QOA** (`stb_vorbis` + `audio_qoa`) with integer `TQOA` runtime decoder and `BLOCK = 2048` (clean audio, ~4× faster CPU mixing, smoother on iOS PPSSPP without JIT) |
+| **Texture compression** | `zlib` (`flags = 1`) | **LZ4** (`flags = 9`) for much faster decompression on PSP and non-JIT emulators |
+| **Engine optimizations** | `sleep_ms(4)` worker polling, per-frame allocations in map/sprites, per-frame `sceKernelDcacheWritebackAll()`, `22 MB` PSP cache | `plat::Signal` worker wakeups, `32 KB` `setvbuf` on pack reads, zero per-frame sprite/map sort allocations, cached `prefetch_ahead()`, removed redundant per-frame `sceKernelDcacheWritebackAll()`, `24 MB` PSP cache |
+| **Save portability (`PC ↔ PSP`)** | None | Built-in **browser save converter (`web/`)** and CLI tool [`tools/convert_saves.py`](tools/convert_saves.py) supporting both `.rpgsave → .sav` and `.sav → .rpgsave` (`--to-pc`) |
+| **`EBOOT.PBP` size** | ~170 MB | ~520–530 MB (trade-off for bundling `0.75x` HD assets and QOA audio in one universal `EBOOT.PBP`) |
 
 ## How to get it
 
-**In the browser:** build the `web/` page locally with `make web` (or `make web-serve`), drop in your game folder (or a `.zip` of
+**In the browser:** open the fork's web builder ([sytrixdev.github.io/psp-tcoaal](https://sytrixdev.github.io/psp-tcoaal/)) or run it locally with `make web-serve`. Drop in your game folder (or a `.zip` of
 it), press Build, and download `EBOOT.PBP`. You can also convert saves between PC and PSP directly on the same page. Your game files never leave your computer.
 
 **On the desktop:** run the native builder (`make run`), select your Steam folder and output directory.
@@ -46,7 +49,7 @@ support is planned once I've fixed mine.
 
 ## Status and plans
 
-- **Now:** the engine plays version 3.0.12 on real PSP hardware and in PPSSPP. It's a work in progress, so expect
+- **Now:** the engine plays versions 3.0.12 and 3.0.13 on real PSP hardware and in PPSSPP. It's a work in progress, so expect
   bugs; reports are welcome.
 - **Voice acting:** I'm working on bringing the fan voice-over by Aster and Fenrir (from their let's plays) into the
   port. I need their approval before it goes in, so it isn't part of the port yet.
@@ -57,10 +60,11 @@ support is planned once I've fixed mine.
 - `engine/` is a C++ port of the RPG Maker MV runtime (maps, events, interpreter, pictures, screen effects) plus
   re-implementations of the plugins and custom systems the game uses. It runs on the PSP (GU, sceAudio) and on the
   desktop (SDL2 with a software renderer that matches the PSP output, used for testing).
-- `tools/builder/` is a C99 builder that decrypts your game files, scales the artwork to 480x272, packs maps, events
+- `tools/builder/` is a C99 builder that decrypts your game files, converts OGG audio to QOA, scales artwork up to `0.75x` HD with LZ4 texture compression, packs maps, events
   and dialogue, renders the game font and stores it all inside the `EBOOT.PBP` next to the prebuilt engine. It refuses
   other game versions and warns when a copy looks cracked.
-- `web/` is the in-browser builder: the same C code compiled to WebAssembly.
+- `tools/convert_saves.py` converts saves back and forth between PC (`.rpgsave`) and PSP (`.sav`) formats (use `--to-pc` for PSP → PC).
+- `web/` is the in-browser builder and `PC ↔ PSP` save converter: the same C code compiled to WebAssembly alongside JavaScript save conversion.
 
 ## Building from source
 
